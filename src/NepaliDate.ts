@@ -885,7 +885,7 @@ export class NepaliDate {
     const nepaliYear = year ?? toFields(cls.getConstants(), Date.now()).year;
     const startMonth = (quarter - 1) * 3;
 
-    const start = construct(cls, nepaliYear, startMonth, 1);
+    const start = construct(cls, nepaliYear, startMonth, 1).startOfDay();
     const end = construct(cls, nepaliYear, startMonth + 2, 1).endOfMonth();
 
     return { start, end };
@@ -968,7 +968,7 @@ export class NepaliDate {
       endMonth -= 12;
     }
 
-    const start = construct(cls, startYear, startMonth, 1);
+    const start = construct(cls, startYear, startMonth, 1).startOfDay();
     const end = construct(cls, endYear, endMonth, 1).endOfMonth();
 
     return { start, end };
@@ -998,7 +998,7 @@ export class NepaliDate {
     const startMonth = currentQuarter === 4 ? 0 : currentQuarter * 3;
 
     return {
-      start: this.withDate(this.year, startMonth, 1),
+      start: this.withDate(this.year, startMonth, 1).startOfDay(),
       end: this.withDate(this.year, startMonth + 2, 1).endOfMonth(),
     };
   }

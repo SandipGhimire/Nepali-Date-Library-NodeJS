@@ -446,6 +446,22 @@ describe("NepaliDate", () => {
       }
     });
 
+    it("quarters run from 00:00 on the first day to 23:59:59.999 on the last", () => {
+      const quarters = [
+        ...Object.values(NepaliDate.getQuarters(2081)),
+        ...Object.values(NepaliDate.getFiscalYearQuarters(2081)),
+        ...moments.map((d) => d.getCurrentFiscalYearQuarterDates()),
+      ];
+      expect(quarters).toHaveLength(12);
+      for (const { start, end } of quarters) {
+        expect(start.getDate()).toBe(1);
+        expect(time(start)).toEqual([0, 0, 0, 0]);
+        expect(time(end)).toEqual([23, 59, 59, 999]);
+      }
+      const { Q1, Q2 } = NepaliDate.getFiscalYearQuarters(2081);
+      expect(Q2.start.getTime() - Q1.end.getTime()).toBe(1);
+    });
+
     it("does not change a difference in days", () => {
       for (const a of moments) {
         for (const b of moments) {
