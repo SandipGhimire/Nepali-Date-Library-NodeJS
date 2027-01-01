@@ -67,6 +67,9 @@ jobs:
       - name: Building
         run: pnpm run build
 
+      - name: Testing the packed package
+        run: pnpm run test:package
+
       - name: Upload dist artifact
         uses: actions/upload-artifact@v7
         with:
@@ -101,3 +104,7 @@ jobs:
 
       - name: Compatibility smoke test
         run: node test/compat/smoke.cjs
+
+      - name: ES module smoke test
+        if: matrix.node-version >= 14
+        run: node test/compat/smoke.mjs

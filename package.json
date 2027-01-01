@@ -22,6 +22,21 @@
   "main": "dist/index.cjs",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "node": "./dist/index.node.mjs",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
+  },
   "scripts": {
     "prebuild": "pnpm run lint",
     "lint": "eslint src --max-warnings 0 --flag unstable_native_nodejs_ts_config",
@@ -31,6 +46,7 @@
     "test:ui": "vitest --ui",
     "test:coverage": "vitest run --coverage",
     "test:compat": "node test/compat/smoke.cjs",
+    "test:package": "node --test test/package/package.test.mjs",
     "build:esbuild": "pnpm run build:esbuild:cjs && pnpm run build:esbuild:mjs",
     "build:esbuild:cjs": "esbuild src/index.ts --bundle --platform=node --target=node8 --format=cjs --outfile=dist/index.cjs",
     "build:esbuild:mjs": "esbuild src/index.ts --bundle --platform=neutral --target=es2019 --format=esm --outfile=dist/index.mjs",
@@ -39,7 +55,7 @@
     "build:terser:cjs": "terser dist/index.cjs -c -m -o dist/index.cjs",
     "build:babel:mjs": "babel dist/index.mjs --out-file dist/index.mjs --config-file ./babel.config.json",
     "build:terser:mjs": "terser dist/index.mjs -c -m -o dist/index.mjs",
-    "build": "tsc --emitDeclarationOnly && pnpm run build:esbuild && pnpm run build:babel",
+    "build": "tsc --emitDeclarationOnly && pnpm run build:esbuild && pnpm run build:babel && node scripts/build-package.mjs",
     "format": "prettier --write src/",
     "prepare": "git-sentry init"
   },
