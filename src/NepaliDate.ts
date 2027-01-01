@@ -1,6 +1,6 @@
 import { BUNDLED_CONSTANTS } from "./Helper/Constants";
 import format from "./Helper/DateFormatter";
-import { findYearIndex, processConstants } from "./Helper/Utils";
+import { dayShiftMs, findYearIndex, MS_PER_DAY, processConstants } from "./Helper/Utils";
 import type { NepaliConstants, ProcessedDateMapEntry, ProcessedNepaliConstants } from "./types";
 
 /**
@@ -15,6 +15,64 @@ const processedCache = new WeakMap<NepaliConstants, ProcessedNepaliConstants>();
  */
 function resolveClass(self: unknown): typeof NepaliDate {
   return typeof self === "function" ? (self as typeof NepaliDate) : NepaliDate;
+}
+
+/**
+ * Converts an instant to Nepali date fields.
+ * @throws Error if the instant is invalid or outside the calendar
+ */
+function toFields(constants: ProcessedNepaliConstants, time: number): { year: number; month: number; day: number } {
+  const { dateMap, epoch, utcOffsetMs } = constants;
+  let days = Math.floor((time + utcOffsetMs - epoch) / MS_PER_DAY);
+
+  if (!(days >= 0 && days < dateMap[dateMap.length - 1].daysTillNow)) {
+    throw new Error("Date is out of supported range");
+  }
+
+  const entry = dateMap[findYearIndex(dateMap, days)];
+  days -= entry.daysTillNow - entry.totalDays;
+
+  let month = 0;
+  while (days >= entry.days[month]) {
+    days -= entry.days[month];
+    month += 1;
+  }
+
+  return { year: entry.year, month, day: days + 1 };
+}
+
+/** Days from the epoch to the first day of a month. */
+function daysBeforeMonth(entry: ProcessedDateMapEntry, month: number): number {
+  let days = entry.daysTillNow - entry.totalDays;
+  for (let i = 0; i < month; i += 1) {
+    days += entry.days[i];
+  }
+  return days;
+}
+
+function isValidIn(dateMap: readonly ProcessedDateMapEntry[], year: number, month: number, day: number): boolean {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) {
+    return false;
+  }
+  const yearIndex = year - dateMap[0].year;
+  if (yearIndex < 0 || yearIndex >= dateMap.length || month < 0 || month > 11) {
+    return false;
+  }
+  return day >= 1 && day <= dateMap[yearIndex].days[month];
+}
+
+/**
+ * Builds a date for the static helpers, which have no instance to copy and so must go through the
+ * subclass constructor. A constructor with other parameters would give a wrong date, so check it.
+ */
+function construct(cls: typeof NepaliDate, year: number, month: number, day: number): NepaliDate {
+  const date = new cls(year, month, day);
+  if (date.year !== year || date.month !== month || date.day !== day) {
+    throw new Error(
+      `${cls.name} must accept the NepaliDate constructor arguments (year, month, day) to use this static method`
+    );
+  }
+  return date;
 }
 
 /**
@@ -160,34 +218,12 @@ export class NepaliDate {
    * @private
    */
   private setEnglishDate(date: Date): void {
-    this.timestamp = date;
+    const { year, month, day } = toFields(this.getConstants(), date.getTime());
 
-    const { dateMap, epoch, utcOffsetMs } = this.getConstants();
-    const nepalWallClock = new Date(date.getTime() + utcOffsetMs);
-    const utcTime = Date.UTC(
-      nepalWallClock.getUTCFullYear(),
-      nepalWallClock.getUTCMonth(),
-      nepalWallClock.getUTCDate()
-    );
-
-    let daysCount = Math.floor((utcTime - epoch) / 86400000);
-    if (daysCount < 0 || daysCount >= dateMap[dateMap.length - 1].daysTillNow) {
-      throw new Error("Date is out of supported range");
-    }
-
-    const idx = findYearIndex(dateMap, daysCount);
-    const tmp = dateMap[idx];
-    daysCount -= tmp.daysTillNow - tmp.totalDays;
-
-    let month = 0;
-    while (daysCount >= tmp.days[month]) {
-      daysCount -= tmp.days[month];
-      month += 1;
-    }
-
-    this.year = tmp.year;
+    this.timestamp = new Date(date.getTime());
+    this.year = year;
     this.month = month;
-    this.day = daysCount + 1;
+    this.day = day;
   }
 
   /**
@@ -197,23 +233,14 @@ export class NepaliDate {
    * @param date Nepali day (1-32)
    */
   public set(year: number, month: number, date: number): void {
-    const { dateMap, epoch } = this.getConstants();
+    const { dateMap, epoch, utcOffsetMs } = this.getConstants();
     const idx = year + Math.floor(month / 12) - dateMap[0].year;
-    if (idx < 0 || idx >= dateMap.length) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= dateMap.length) {
       throw new Error("Nepal year out of range!");
     }
-    const tmp = dateMap[idx];
-    let d = tmp.daysTillNow - tmp.totalDays;
-
     const m = month % 12;
-    const mm = m < 0 ? 12 + m : m;
-
-    for (let i = 0; i < mm; i += 1) {
-      d += tmp.days[i];
-    }
-    d += date - 1;
-    const utcTimestamp = epoch + d * 86400000;
-    const utcDate = new Date(utcTimestamp);
+    const days = daysBeforeMonth(dateMap[idx], m < 0 ? 12 + m : m) + date - 1;
+    const utcDate = new Date(epoch + days * MS_PER_DAY + dayShiftMs(utcOffsetMs));
 
     this.setEnglishDate(utcDate);
   }
@@ -229,10 +256,23 @@ export class NepaliDate {
 
   /**
    * Creates a copy of the current NepaliDate instance
-   * @returns A new NepaliDate instance with the same date and time
+   *
+   * The copy is made without calling the constructor, so subclasses may have any constructor and
+   * keep their extra fields. Every method that returns a new date builds on this one: override it
+   * if your subclass needs special copying, for example because it uses `#private` fields.
+   * @returns A new instance of the same class with the same date and time
    */
-  public clone(): NepaliDate {
-    return new (this.constructor as typeof NepaliDate)(this);
+  public clone(): this {
+    const copy = Object.assign(Object.create(Object.getPrototypeOf(this) as object) as this, this);
+    copy.timestamp = new Date(this.timestamp.getTime());
+    return copy;
+  }
+
+  /** Copies this instance and moves the copy to another Nepali date. */
+  private withDate(year: number, month: number, day: number): this {
+    const result = this.clone();
+    result.set(year, month, day);
+    return result;
   }
 
   /**
@@ -248,7 +288,7 @@ export class NepaliDate {
    * @returns JavaScript Date object representing the equivalent Gregorian date
    */
   public getEnglishDate(): Date {
-    return this.timestamp;
+    return new Date(this.timestamp.getTime());
   }
 
   /**
@@ -361,9 +401,11 @@ export class NepaliDate {
    * @param days Number of days to add (can be negative)
    * @returns A new NepaliDate instance with the added days
    */
-  public addDays(days: number): NepaliDate {
+  public addDays(days: number): this {
     const newTimestamp = new Date(this.timestamp.getTime() + days * 86400000);
-    return new (this.constructor as typeof NepaliDate)(newTimestamp);
+    const result = this.clone();
+    result.setEnglishDate(newTimestamp);
+    return result;
   }
 
   /**
@@ -371,7 +413,7 @@ export class NepaliDate {
    * @param months Number of months to add (can be negative)
    * @returns A new NepaliDate instance with the added months
    */
-  public addMonths(months: number): NepaliDate {
+  public addMonths(months: number): this {
     let newYear = this.year;
     let newMonth = this.month + months;
 
@@ -392,7 +434,7 @@ export class NepaliDate {
 
     const newDay = Math.min(this.day, daysInNewMonth);
 
-    return new (this.constructor as typeof NepaliDate)(newYear, newMonth, newDay);
+    return this.withDate(newYear, newMonth, newDay);
   }
 
   /**
@@ -400,7 +442,7 @@ export class NepaliDate {
    * @param years Number of years to add (can be negative)
    * @returns A new NepaliDate instance with the added years
    */
-  public addYears(years: number): NepaliDate {
+  public addYears(years: number): this {
     const newYear = this.year + years;
 
     const { dateMap } = this.getConstants();
@@ -413,7 +455,7 @@ export class NepaliDate {
     const daysInMonth = dateMap[yearIndex].days[this.month];
     const newDay = Math.min(this.day, daysInMonth);
 
-    return new (this.constructor as typeof NepaliDate)(newYear, this.month, newDay);
+    return this.withDate(newYear, this.month, newDay);
   }
 
   /**
@@ -421,7 +463,8 @@ export class NepaliDate {
    * @returns JavaScript Date object representing the minimum supported date
    */
   public static minimum(): Date {
-    return new Date(resolveClass(this).getConstants().epoch);
+    const { epoch, utcOffsetMs } = resolveClass(this).getConstants();
+    return new Date(epoch + dayShiftMs(utcOffsetMs));
   }
 
   /**
@@ -429,8 +472,8 @@ export class NepaliDate {
    * @returns JavaScript Date object representing the maximum supported date
    */
   public static maximum(): Date {
-    const { dateMap, epoch } = resolveClass(this).getConstants();
-    return new Date(epoch + (dateMap[dateMap.length - 1].daysTillNow - 1) * 86400000);
+    const { dateMap, epoch, utcOffsetMs } = resolveClass(this).getConstants();
+    return new Date(epoch + (dateMap[dateMap.length - 1].daysTillNow - 1) * MS_PER_DAY + dayShiftMs(utcOffsetMs));
   }
 
   /**
@@ -464,7 +507,7 @@ export class NepaliDate {
    * @returns Number of weeks in the month
    */
   public getWeeksInMonth(): number {
-    const firstDay = new (this.constructor as typeof NepaliDate)(this.year, this.month, 1);
+    const firstDay = this.withDate(this.year, this.month, 1);
     const firstDayOfWeek = firstDay.getDay();
     const totalDays = this.daysInMonth();
     return Math.ceil((firstDayOfWeek + totalDays) / 7);
@@ -499,7 +542,7 @@ export class NepaliDate {
    * Returns a new NepaliDate representing the start of the current day (00:00:00)
    * @returns A new NepaliDate set to the start of the day
    */
-  public startOfDay(): NepaliDate {
+  public startOfDay(): this {
     const result = this.clone();
     const { utcOffsetMs } = this.getConstants();
     const nepalTime = this.timestamp.getTime() + utcOffsetMs;
@@ -512,7 +555,7 @@ export class NepaliDate {
    * Returns a new NepaliDate representing the end of the current day (23:59:59.999)
    * @returns A new NepaliDate set to the end of the day
    */
-  public endOfDay(): NepaliDate {
+  public endOfDay(): this {
     const result = this.clone();
     const { utcOffsetMs } = this.getConstants();
     const nepalTime = this.timestamp.getTime() + utcOffsetMs;
@@ -527,7 +570,7 @@ export class NepaliDate {
    * @param startOfWeek Day to consider as start of week (0-6, where 0 = Sunday, 1 = Monday, etc.)
    * @returns A new NepaliDate set to the first day of the week
    */
-  startOfWeek(startOfWeek = 0): NepaliDate {
+  startOfWeek(startOfWeek = 0): this {
     // Validate startOfWeek parameter
     if (startOfWeek < 0 || startOfWeek > 6 || !Number.isInteger(startOfWeek)) {
       throw new Error("startOfWeek must be an integer between 0 and 6");
@@ -553,7 +596,7 @@ export class NepaliDate {
    * @param startOfWeek Day to consider as start of week (0-6, where 0 = Sunday, 1 = Monday, etc.)
    * @returns A new NepaliDate set to the last day of the week
    */
-  endOfWeek(startOfWeek = 0): NepaliDate {
+  endOfWeek(startOfWeek = 0): this {
     if (startOfWeek < 0 || startOfWeek > 6 || !Number.isInteger(startOfWeek)) {
       throw new Error("startOfWeek must be an integer between 0 and 6");
     }
@@ -571,36 +614,36 @@ export class NepaliDate {
    * Returns a new NepaliDate representing the start of the current month (1st day)
    * @returns A new NepaliDate set to the first day of the month
    */
-  public startOfMonth(): NepaliDate {
-    return new (this.constructor as typeof NepaliDate)(this.year, this.month, 1);
+  public startOfMonth(): this {
+    return this.withDate(this.year, this.month, 1);
   }
 
   /**
    * Returns a new NepaliDate representing the end of the current month (last day)
    * @returns A new NepaliDate set to the last day of the month
    */
-  public endOfMonth(): NepaliDate {
+  public endOfMonth(): this {
     const daysInMonth = this.daysInMonth();
-    return new (this.constructor as typeof NepaliDate)(this.year, this.month, daysInMonth).endOfDay();
+    return this.withDate(this.year, this.month, daysInMonth).endOfDay();
   }
 
   /**
    * Returns a new NepaliDate representing the start of the current year (1st Baisakh)
    * @returns A new NepaliDate set to the first day of the year
    */
-  public startOfYear(): NepaliDate {
-    return new (this.constructor as typeof NepaliDate)(this.year, 0, 1);
+  public startOfYear(): this {
+    return this.withDate(this.year, 0, 1);
   }
 
   /**
    * Returns a new NepaliDate representing the end of the current year (last day of Chaitra)
    * @returns A new NepaliDate set to the last day of the year
    */
-  public endOfYear(): NepaliDate {
+  public endOfYear(): this {
     const { dateMap } = this.getConstants();
     const yearIndex = this.year - dateMap[0].year;
     const daysInChaitra = dateMap[yearIndex].days[11];
-    return new (this.constructor as typeof NepaliDate)(this.year, 11, daysInChaitra).endOfDay();
+    return this.withDate(this.year, 11, daysInChaitra).endOfDay();
   }
 
   /**
@@ -646,28 +689,7 @@ export class NepaliDate {
    * @returns true if the date is valid, false otherwise
    */
   public static isValid(year: number, month: number, day: number): boolean {
-    // Resolved outside the try so a broken calendar is reported, not mistaken for "invalid date".
-    const dateMap = resolveClass(this).getConstants().dateMap;
-    try {
-      if (year < dateMap[0].year || year >= dateMap[0].year + dateMap.length) {
-        return false;
-      }
-
-      if (month < 0 || month > 11) {
-        return false;
-      }
-
-      const yearIndex = year - dateMap[0].year;
-      const daysInMonth = dateMap[yearIndex].days[month];
-
-      if (day < 1 || day > daysInMonth) {
-        return false;
-      }
-
-      return true;
-    } catch {
-      return false;
-    }
+    return isValidIn(resolveClass(this).getConstants().dateMap, year, month, day);
   }
 
   /**
@@ -675,27 +697,7 @@ export class NepaliDate {
    * @returns true if the date is valid, false otherwise
    */
   public isValid(): boolean {
-    const dateMap = this.getConstants().dateMap;
-    try {
-      if (this.year < dateMap[0].year || this.year >= dateMap[0].year + dateMap.length) {
-        return false;
-      }
-
-      if (this.month < 0 || this.month > 11) {
-        return false;
-      }
-
-      const yearIndex = this.year - dateMap[0].year;
-      const daysInMonth = dateMap[yearIndex].days[this.month];
-
-      if (this.day < 1 || this.day > daysInMonth) {
-        return false;
-      }
-
-      return true;
-    } catch {
-      return false;
-    }
+    return isValidIn(this.getConstants().dateMap, this.year, this.month, this.day);
   }
 
   /**
@@ -721,7 +723,7 @@ export class NepaliDate {
       throw new Error("Invalid year or month");
     }
 
-    const dateMap = cls.getConstants().dateMap;
+    const { dateMap, epoch } = cls.getConstants();
 
     const prevMonthMap: { year: number; month: number; days: number[] } = {
       year: 0,
@@ -741,8 +743,7 @@ export class NepaliDate {
 
     const yearIndex = year - dateMap[0].year;
 
-    const firstDay = new cls(year, month, 1);
-    const firstDayOfWeek = firstDay.getDay();
+    const firstDayOfWeek = new Date(epoch + daysBeforeMonth(dateMap[yearIndex], month) * MS_PER_DAY).getUTCDay();
 
     const daysInMonth = dateMap[yearIndex].days[month];
 
@@ -866,11 +867,12 @@ export class NepaliDate {
       throw new Error("Quarter must be an integer between 1 and 4");
     }
 
-    const nepaliYear = year ?? new this().getYear();
+    const cls = resolveClass(this);
+    const nepaliYear = year ?? toFields(cls.getConstants(), Date.now()).year;
     const startMonth = (quarter - 1) * 3;
 
-    const start = new this(nepaliYear, startMonth, 1);
-    const end = new this(nepaliYear, startMonth + 2, 1).endOfMonth();
+    const start = construct(cls, nepaliYear, startMonth, 1);
+    const end = construct(cls, nepaliYear, startMonth + 2, 1).endOfMonth();
 
     return { start, end };
   }
@@ -894,13 +896,14 @@ export class NepaliDate {
     Q3: { start: NepaliDate; end: NepaliDate };
     Q4: { start: NepaliDate; end: NepaliDate };
   } {
-    const nepaliYear = year ?? new this().getYear();
+    const cls = resolveClass(this);
+    const nepaliYear = year ?? toFields(cls.getConstants(), Date.now()).year;
 
     return {
-      Q1: this.getQuarter(1, nepaliYear),
-      Q2: this.getQuarter(2, nepaliYear),
-      Q3: this.getQuarter(3, nepaliYear),
-      Q4: this.getQuarter(4, nepaliYear),
+      Q1: cls.getQuarter(1, nepaliYear),
+      Q2: cls.getQuarter(2, nepaliYear),
+      Q3: cls.getQuarter(3, nepaliYear),
+      Q4: cls.getQuarter(4, nepaliYear),
     };
   }
 
@@ -910,9 +913,7 @@ export class NepaliDate {
    * @returns Current fiscal year
    */
   static getCurrentFiscalYear(): number {
-    const today = new this();
-    const year = today.getYear();
-    const month = today.getMonth();
+    const { year, month } = toFields(resolveClass(this).getConstants(), Date.now());
 
     return month < 3 ? year - 1 : year;
   }
@@ -929,7 +930,8 @@ export class NepaliDate {
       throw new Error("Quarter must be an integer between 1 and 4");
     }
 
-    const currentFiscalYear = fiscalYear ?? this.getCurrentFiscalYear();
+    const cls = resolveClass(this);
+    const currentFiscalYear = fiscalYear ?? cls.getCurrentFiscalYear();
 
     let startYear = currentFiscalYear;
     let startMonth = (quarter - 1) * 3 + 3;
@@ -952,8 +954,8 @@ export class NepaliDate {
       endMonth -= 12;
     }
 
-    const start = new this(startYear, startMonth, 1);
-    const end = new this(endYear, endMonth, 1).endOfMonth();
+    const start = construct(cls, startYear, startMonth, 1);
+    const end = construct(cls, endYear, endMonth, 1).endOfMonth();
 
     return { start, end };
   }
@@ -973,14 +975,18 @@ export class NepaliDate {
   }
 
   /**
-   * Returns the start and end dates of the current fiscal year quarter
+   * Returns the start and end dates of the fiscal year quarter that contains this date
    * @returns Object containing start and end dates of the current fiscal year quarter
    */
   getCurrentFiscalYearQuarterDates(): { start: NepaliDate; end: NepaliDate } {
     const currentQuarter = this.getCurrentFiscalYearQuarter();
-    const currentFiscalYear = (this.constructor as typeof NepaliDate).getCurrentFiscalYear();
+    // Fiscal quarters match calendar quarters: Q4 is Baisakh to Ashadh of this same BS year.
+    const startMonth = currentQuarter === 4 ? 0 : currentQuarter * 3;
 
-    return (this.constructor as typeof NepaliDate).getFiscalYearQuarter(currentQuarter, currentFiscalYear);
+    return {
+      start: this.withDate(this.year, startMonth, 1),
+      end: this.withDate(this.year, startMonth + 2, 1).endOfMonth(),
+    };
   }
 
   /**
@@ -994,13 +1000,14 @@ export class NepaliDate {
     Q3: { start: NepaliDate; end: NepaliDate };
     Q4: { start: NepaliDate; end: NepaliDate };
   } {
-    const year = fiscalYear ?? this.getCurrentFiscalYear();
+    const cls = resolveClass(this);
+    const year = fiscalYear ?? cls.getCurrentFiscalYear();
 
     return {
-      Q1: this.getFiscalYearQuarter(1, year),
-      Q2: this.getFiscalYearQuarter(2, year),
-      Q3: this.getFiscalYearQuarter(3, year),
-      Q4: this.getFiscalYearQuarter(4, year),
+      Q1: cls.getFiscalYearQuarter(1, year),
+      Q2: cls.getFiscalYearQuarter(2, year),
+      Q3: cls.getFiscalYearQuarter(3, year),
+      Q4: cls.getFiscalYearQuarter(4, year),
     };
   }
 }

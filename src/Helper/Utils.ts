@@ -1,7 +1,7 @@
 import { BUNDLED_CONSTANTS } from "./Constants";
 import type { NepaliConstants, NepaliDateMapEntry, ProcessedDateMapEntry, ProcessedNepaliConstants } from "../types";
 
-const MS_PER_DAY = 86400000;
+export const MS_PER_DAY = 86400000;
 const MAX_DAYS_IN_MONTH = 32;
 
 const CONSTANT_KEYS: readonly (keyof NepaliConstants)[] = [
@@ -61,7 +61,7 @@ export function validateConstants(constants: NepaliConstants): void {
 
   for (const [i, raw] of dateMap.entries()) {
     const entry = raw as NepaliDateMapEntry | undefined;
-    if (typeof entry !== "object" || !Number.isInteger(entry.year)) {
+    if (typeof entry !== "object" || (entry as unknown) === null || !Number.isInteger(entry.year)) {
       fail(`dateMap[${String(i)}].year must be an integer`);
     }
     if (entry.year !== dateMap[0].year + i) {
@@ -163,6 +163,17 @@ export function processConstants(constants: NepaliConstants): ProcessedNepaliCon
 }
 
 /**
+ * Milliseconds to add to a calendar day's UTC midnight so that the instant still falls on that
+ * day once `utcOffsetMs` is applied. Zero for offsets of 0 to 24 hours (Nepal included); for any
+ * other offset it points at local midnight.
+ * @param utcOffsetMs UTC offset of the calendar
+ * @returns Shift in whole milliseconds
+ */
+export function dayShiftMs(utcOffsetMs: number): number {
+  return utcOffsetMs >= 0 && utcOffsetMs < MS_PER_DAY ? 0 : Math.ceil(-utcOffsetMs);
+}
+
+/**
  * Finds the index of the year block that contains the given zero-based day offset
  * (days since the epoch). Uses binary search, so it works for any year length.
  * @param dateMap Processed year entries
@@ -199,6 +210,10 @@ export function findYearIndex(dateMap: readonly ProcessedDateMapEntry[], daysCou
  * @throws Error on unknown keys or invalid values
  */
 export function defineConstants(overrides: Partial<NepaliConstants> = {}): NepaliConstants {
+  if (typeof overrides !== "object" || (overrides as unknown) === null) {
+    fail("overrides must be an object");
+  }
+
   for (const key of Object.keys(overrides)) {
     if (CONSTANT_KEYS.indexOf(key as keyof NepaliConstants) === -1) {
       fail(`unknown key "${key}"`);

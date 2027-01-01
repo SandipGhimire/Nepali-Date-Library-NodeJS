@@ -170,5 +170,24 @@ describe("Pluggable Constants and Subclass Extension", () => {
       expect(d.daysInMonth()).toBe(32);
     });
   });
-});
 
+  describe("Detached static helpers", () => {
+    it("fall back to the bundled calendar when called without a class", () => {
+      const {
+        getQuarter,
+        getQuarters,
+        getCurrentFiscalYear,
+        getFiscalYearQuarter,
+        getFiscalYearQuarters,
+        // eslint-disable-next-line @typescript-eslint/unbound-method
+      } = NepaliDate;
+
+      expect(getQuarter(1, 2081).start.toString()).toBe("2081/1/1");
+      expect(getQuarter(1).start).toBeInstanceOf(NepaliDate);
+      expect(getQuarters(2081).Q4.end.toString()).toBe(NepaliDate.getQuarters(2081).Q4.end.toString());
+      expect(getCurrentFiscalYear()).toBe(NepaliDate.getCurrentFiscalYear());
+      expect(getFiscalYearQuarter(1, 2081).start.toString()).toBe("2081/4/1");
+      expect(getFiscalYearQuarters(2081).Q4.start.toString()).toBe("2082/1/1");
+    });
+  });
+});

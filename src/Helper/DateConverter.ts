@@ -1,9 +1,11 @@
 import { NepaliDate } from "../NepaliDate";
+import { dayShiftMs } from "./Utils";
 
 /**
  * Any `NepaliDate` class, including subclasses that plug in their own constants.
  */
-type NepaliDateClass = new (value?: Date | NepaliDate | number | string) => NepaliDate;
+type NepaliDateClass = (new (value?: Date | NepaliDate | number | string) => NepaliDate) &
+  Pick<typeof NepaliDate, "getConstants">;
 
 // Custom Error class for Date Conversion
 class DateConversionError extends Error {
@@ -38,7 +40,7 @@ export const ADtoBS = (adDate: string, DateClass: NepaliDateClass = NepaliDate):
   }
 
   try {
-    const nepaliDate = new DateClass(ad);
+    const nepaliDate = new DateClass(new Date(ad.getTime() + dayShiftMs(DateClass.getConstants().utcOffsetMs)));
     return nepaliDate.format("YYYY-MM-DD");
   } catch (err) {
     throw new DateConversionError("Failed to convert AD to BS", err);
@@ -58,7 +60,8 @@ export function BStoAD(bsDate: string, DateClass: NepaliDateClass = NepaliDate):
   try {
     const nepaliDateInstance = new DateClass(bsDate);
     const pad = (n: number) => (n < 10 ? `0${String(n)}` : String(n));
-    const date = nepaliDateInstance.getEnglishDate();
+    // The AD date is the one on the calendar's own wall clock, whatever its UTC offset.
+    const date = new Date(nepaliDateInstance.getTime() + nepaliDateInstance.getConstants().utcOffsetMs);
 
     return `${String(date.getUTCFullYear())}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
   } catch (err) {
