@@ -35,7 +35,8 @@ export const ADtoBS = (adDate: string, DateClass: NepaliDateClass = NepaliDate):
   const [year, month, day] = adDate.split("-").map(Number);
   const ad = new Date(Date.UTC(year, month - 1, day));
 
-  if (Number.isNaN(ad.getTime())) {
+  // Date.UTC rolls days that do not exist over into the next month, so 2024-02-31 would become 2024-03-02.
+  if (ad.getUTCMonth() !== month - 1 || ad.getUTCDate() !== day) {
     throw new Error(`Invalid date input '${adDate}'`);
   }
 

@@ -418,4 +418,43 @@ describe("NepaliDate", () => {
       expect(() => NepaliDate.getCalendarDays(2080, 12)).toThrow("Invalid year or month");
     });
   });
+
+  // -------------------------------------------------------------------
+  // Time of day
+  // -------------------------------------------------------------------
+  describe("time of day", () => {
+    const time = (d: NepaliDate) => [d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds()];
+    const noon = new NepaliDate(new Date("2024-05-14T06:15:30.250Z")); // 2081-02-01 12:00:30.250 in Nepal
+    const moments = [noon.startOfDay(), new NepaliDate("2081-02-01"), noon, noon.endOfDay()];
+
+    it("addDays, addMonths and addYears keep it", () => {
+      for (const d of moments) {
+        for (const moved of [d.addDays(40), d.addMonths(5), d.addMonths(-14), d.addYears(3), d.addYears(-100)]) {
+          expect(time(moved)).toEqual(time(d));
+          expect(new NepaliDate(moved.getTime()).toString()).toBe(moved.toString());
+        }
+        expect(d.addMonths(5).toString()).toBe("2081/7/1");
+        expect(d.addYears(3).toString()).toBe("2084/2/1");
+      }
+    });
+
+    it("startOfMonth and startOfYear are at 00:00", () => {
+      for (const d of moments) {
+        expect(time(d.startOfMonth())).toEqual([0, 0, 0, 0]);
+        expect(time(d.startOfYear())).toEqual([0, 0, 0, 0]);
+        expect(d.startOfYear().toString()).toBe("2081/1/1");
+      }
+    });
+
+    it("does not change a difference in days", () => {
+      for (const a of moments) {
+        for (const b of moments) {
+          expect(a.diff(b, "day")).toBe(0);
+          expect(a.addDays(6).diff(b, "day")).toBe(6);
+          expect(b.diff(a.addDays(6), "day")).toBe(-6);
+          expect(a.addMonths(1).diff(b, "day")).toBe(a.daysInMonth());
+        }
+      }
+    });
+  });
 });

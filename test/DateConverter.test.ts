@@ -31,4 +31,15 @@ describe("DateConverter", () => {
   it("BStoAD rejects an out-of-range year", () => {
     expect(() => BStoAD("1800-01-01")).toThrow("Failed to convert BS to AD");
   });
+
+  it.each(["2024-02-31", "2023-02-29", "2024-04-31", "2024-13-01", "2024-00-10", "2024-01-00"])(
+    "ADtoBS rejects %s, which does not exist",
+    (date) => {
+      expect(() => ADtoBS(date)).toThrow(`Invalid date input '${date}'`);
+    }
+  );
+
+  it("ADtoBS accepts 29 February in a leap year", () => {
+    expect(ADtoBS("2024-02-29")).toBe("2080-11-17");
+  });
 });

@@ -275,6 +275,19 @@ export class NepaliDate {
     return result;
   }
 
+  /** Like `withDate`, but keeps the time of day of this instance. */
+  private withDateAndTime(year: number, month: number, day: number): this {
+    const result = this.withDate(year, month, day);
+    const days = this.dayNumber(result) - this.dayNumber(this);
+    result.timestamp = new Date(this.timestamp.getTime() + days * MS_PER_DAY);
+    return result;
+  }
+
+  /** Counts whole days on this calendar's wall clock, so the time of day makes no difference. */
+  private dayNumber(date: NepaliDate): number {
+    return Math.floor((date.timestamp.getTime() + this.getConstants().utcOffsetMs) / MS_PER_DAY);
+  }
+
   /**
    * Returns the string representation of the Nepali date
    * @returns Date string in format YYYY/MM/DD where MM is 1-indexed
@@ -409,7 +422,7 @@ export class NepaliDate {
   }
 
   /**
-   * Adds the specified number of months to the current Nepali date
+   * Adds the specified number of months to the current Nepali date, keeping the time of day
    * @param months Number of months to add (can be negative)
    * @returns A new NepaliDate instance with the added months
    */
@@ -434,11 +447,11 @@ export class NepaliDate {
 
     const newDay = Math.min(this.day, daysInNewMonth);
 
-    return this.withDate(newYear, newMonth, newDay);
+    return this.withDateAndTime(newYear, newMonth, newDay);
   }
 
   /**
-   * Adds the specified number of years to the current Nepali date
+   * Adds the specified number of years to the current Nepali date, keeping the time of day
    * @param years Number of years to add (can be negative)
    * @returns A new NepaliDate instance with the added years
    */
@@ -455,7 +468,7 @@ export class NepaliDate {
     const daysInMonth = dateMap[yearIndex].days[this.month];
     const newDay = Math.min(this.day, daysInMonth);
 
-    return this.withDate(newYear, this.month, newDay);
+    return this.withDateAndTime(newYear, this.month, newDay);
   }
 
   /**
@@ -514,7 +527,8 @@ export class NepaliDate {
   }
 
   /**
-   * Calculates the difference between two dates in the specified unit
+   * Calculates the difference between two dates in the specified unit.
+   * Only the calendar dates count, not the time of day.
    * @param date NepaliDate to compare with
    * @param unit Unit for the difference calculation ('year', 'month', or 'day')
    * @returns Difference value in the specified unit
@@ -522,7 +536,7 @@ export class NepaliDate {
   public diff(date: NepaliDate, unit: "year" | "month" | "day"): number {
     switch (unit) {
       case "day":
-        return Math.floor((this.timestamp.getTime() - date.timestamp.getTime()) / 86400000);
+        return this.dayNumber(this) - this.dayNumber(date);
 
       case "month": {
         const yearDiff = this.year - date.year;
@@ -611,11 +625,11 @@ export class NepaliDate {
   }
 
   /**
-   * Returns a new NepaliDate representing the start of the current month (1st day)
+   * Returns a new NepaliDate representing the start of the current month (1st day, 00:00:00)
    * @returns A new NepaliDate set to the first day of the month
    */
   public startOfMonth(): this {
-    return this.withDate(this.year, this.month, 1);
+    return this.withDate(this.year, this.month, 1).startOfDay();
   }
 
   /**
@@ -628,11 +642,11 @@ export class NepaliDate {
   }
 
   /**
-   * Returns a new NepaliDate representing the start of the current year (1st Baisakh)
+   * Returns a new NepaliDate representing the start of the current year (1st Baisakh, 00:00:00)
    * @returns A new NepaliDate set to the first day of the year
    */
   public startOfYear(): this {
-    return this.withDate(this.year, 0, 1);
+    return this.withDate(this.year, 0, 1).startOfDay();
   }
 
   /**
