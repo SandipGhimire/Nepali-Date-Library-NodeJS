@@ -70,6 +70,9 @@ jobs:
       - name: Testing the packed package
         run: pnpm run test:package
 
+      - name: Testing the packed package in Next.js
+        run: pnpm run test:next
+
       - name: Upload dist artifact
         uses: actions/upload-artifact@v7
         with:
